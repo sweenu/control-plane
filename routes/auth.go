@@ -68,11 +68,12 @@ func resolveRelayAuth(e *core.RequestEvent, relayID string) (*relayAuth, error) 
 	}, nil
 }
 
-// resolveSigningKey returns the HMAC key and key id used to sign tokens for
-// the given provider. Self-hosted providers have their own key stored in the
+// resolveSigningKey returns the signing key used for tokens of the given
+// provider. Self-hosted providers have their own key stored in the
 // superuser-only provider_keys collection; everything else falls back to the
-// global RELAY_HMAC_KEY.
-func resolveSigningKey(app core.App, provider *core.Record) ([]byte, string, error) {
+// global environment key: RELAY_ED25519_SEED (preferred, asymmetric) or
+// RELAY_HMAC_KEY (legacy, shared secret).
+func resolveSigningKey(app core.App, provider *core.Record) (cwt.Key, error) {
 	if provider != nil {
 		rec, err := app.FindFirstRecordByFilter(
 			"provider_keys",
@@ -80,19 +81,31 @@ func resolveSigningKey(app core.App, provider *core.Record) ([]byte, string, err
 			dbx.Params{"provider": provider.Id},
 		)
 		if err == nil && rec.GetString("key") != "" {
-			key, err := base64.StdEncoding.DecodeString(rec.GetString("key"))
+			raw, err := base64.StdEncoding.DecodeString(rec.GetString("key"))
 			if err != nil {
-				return nil, "", fmt.Errorf("invalid provider key: %w", err)
+				return cwt.Key{}, fmt.Errorf("invalid provider key: %w", err)
 			}
-			return key, rec.GetString("key_id"), nil
+			return cwt.Key{
+				Type:  rec.GetString("key_type"), // "" means legacy HMAC
+				Bytes: raw,
+				ID:    rec.GetString("key_id"),
+			}, nil
 		}
+	}
+
+	if seedB64 := os.Getenv("RELAY_ED25519_SEED"); seedB64 != "" {
+		seed, err := base64.StdEncoding.DecodeString(seedB64)
+		if err != nil {
+			return cwt.Key{}, fmt.Errorf("invalid RELAY_ED25519_SEED: %w", err)
+		}
+		return cwt.Key{Type: cwt.KeyTypeEd25519, Bytes: seed, ID: getSigningKeyID()}, nil
 	}
 
 	key, err := getHMACKey()
 	if err != nil {
-		return nil, "", err
+		return cwt.Key{}, err
 	}
-	return key, getHMACKeyID(), nil
+	return cwt.Key{Type: cwt.KeyTypeHMAC, Bytes: key, ID: getSigningKeyID()}, nil
 }
 
 // checkFolderAccess enforces private shared folders on token issuance: for a
@@ -132,17 +145,21 @@ func checkFolderAccess(e *core.RequestEvent, relay *core.Record, folderGuid stri
 func getHMACKey() ([]byte, error) {
 	keyB64 := os.Getenv("RELAY_HMAC_KEY")
 	if keyB64 == "" {
-		return nil, fmt.Errorf("RELAY_HMAC_KEY not set")
+		return nil, fmt.Errorf("neither RELAY_ED25519_SEED nor RELAY_HMAC_KEY is set")
 	}
 	return base64.StdEncoding.DecodeString(keyB64)
 }
 
-func getHMACKeyID() string {
-	kid := os.Getenv("RELAY_HMAC_KEY_ID")
-	if kid == "" {
-		return "default"
+// getSigningKeyID returns the kid for the global environment key.
+// RELAY_HMAC_KEY_ID is honored as a legacy alias.
+func getSigningKeyID() string {
+	if kid := os.Getenv("RELAY_SIGNING_KEY_ID"); kid != "" {
+		return kid
 	}
-	return kid
+	if kid := os.Getenv("RELAY_HMAC_KEY_ID"); kid != "" {
+		return kid
+	}
+	return "default"
 }
 
 func getIssuer() string {

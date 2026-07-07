@@ -41,7 +41,8 @@ in
       default = null;
       description = ''
         Path to a file containing environment variables such as
-        `RELAY_HMAC_KEY`, `RELAY_HMAC_KEY_ID`, and `RELAY_ISSUER`.
+        `RELAY_ED25519_SEED` (or the legacy `RELAY_HMAC_KEY`),
+        `RELAY_SIGNING_KEY_ID`, and `RELAY_ISSUER`.
         This file is not added to the Nix store.
       '';
     };

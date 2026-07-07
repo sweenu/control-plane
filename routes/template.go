@@ -2,12 +2,15 @@ package routes
 
 import (
 	"bytes"
+	"encoding/base64"
 	"os"
 	"text/template"
 
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+
+	"relay-control-plane/cwt"
 )
 
 func RegisterTemplateRoutes(se *core.ServeEvent) {
@@ -16,8 +19,12 @@ func RegisterTemplateRoutes(se *core.ServeEvent) {
 }
 
 type relayTomlData struct {
-	URL        string
-	KeyID      string
+	URL   string
+	KeyID string
+	// Exactly one of PublicKey/PrivateKey is set: PublicKey for Ed25519
+	// providers (verify-only), PrivateKey for legacy HMAC providers (shared
+	// secret).
+	PublicKey  string
 	PrivateKey string
 	Issuer     string
 }
@@ -49,16 +56,17 @@ func renderRelayToml(e *core.RequestEvent, data relayTomlData) error {
 // section).
 func handleGenericRelayToml(e *core.RequestEvent) error {
 	return renderRelayToml(e, relayTomlData{
-		URL:        "{url}",
-		KeyID:      "<shown in relay settings after registration>",
-		PrivateKey: "<shown in relay settings after registration>",
-		Issuer:     getIssuer(),
+		URL:       "{url}",
+		KeyID:     "<shown in relay settings after registration>",
+		PublicKey: "<shown in relay settings after registration>",
+		Issuer:    getIssuer(),
 	})
 }
 
 // handleRelayToml serves the working config for a registered self-hosted
-// relay. It contains the provider's HMAC signing key, so it is restricted to
-// the relay's owners.
+// relay. It is restricted to the relay's owners: for legacy HMAC providers it
+// contains the shared signing secret, and even the Ed25519 public key is only
+// the owner's business.
 func handleRelayToml(e *core.RequestEvent) error {
 	relayID := e.Request.PathValue("id")
 
@@ -90,10 +98,25 @@ func handleRelayToml(e *core.RequestEvent) error {
 		return e.NotFoundError("This relay's provider is operator-managed and has no downloadable configuration", nil)
 	}
 
-	return renderRelayToml(e, relayTomlData{
-		URL:        provider.GetString("url"),
-		KeyID:      keyRec.GetString("key_id"),
-		PrivateKey: keyRec.GetString("key"),
-		Issuer:     getIssuer(),
-	})
+	data := relayTomlData{
+		URL:    provider.GetString("url"),
+		KeyID:  keyRec.GetString("key_id"),
+		Issuer: getIssuer(),
+	}
+
+	if keyRec.GetString("key_type") == cwt.KeyTypeEd25519 {
+		seed, err := base64.StdEncoding.DecodeString(keyRec.GetString("key"))
+		if err != nil {
+			return e.InternalServerError("Invalid provider key", nil)
+		}
+		pub, err := cwt.Ed25519PublicKey(seed)
+		if err != nil {
+			return e.InternalServerError("Invalid provider key", nil)
+		}
+		data.PublicKey = base64.StdEncoding.EncodeToString(pub)
+	} else {
+		data.PrivateKey = keyRec.GetString("key")
+	}
+
+	return renderRelayToml(e, data)
 }

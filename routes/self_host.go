@@ -1,6 +1,7 @@
 package routes
 
 import (
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/pocketbase/pocketbase/apis"
 	"github.com/pocketbase/pocketbase/core"
+
+	"relay-control-plane/cwt"
 )
 
 func RegisterSelfHostRoutes(se *core.ServeEvent) {
@@ -28,10 +31,13 @@ func handleSelfHost(e *core.RequestEvent) error {
 	var provider *core.Record
 
 	if body.URL != "" {
-		// Create a new self-hosted provider
-		hmacKey := make([]byte, 32)
-		if _, err := rand.Read(hmacKey); err != nil {
-			return e.InternalServerError("Failed to generate HMAC key", nil)
+		// Create a new self-hosted provider with an Ed25519 keypair: the
+		// relay server only ever receives the public key, so it can verify
+		// tokens but never mint them. The seed stays in the superuser-only
+		// provider_keys collection.
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			return e.InternalServerError("Failed to generate signing key", nil)
 		}
 
 		provCol, err := e.App.FindCollectionByNameOrId("providers")
@@ -44,12 +50,11 @@ func handleSelfHost(e *core.RequestEvent) error {
 		provider = core.NewRecord(provCol)
 		provider.Set("url", body.URL)
 		provider.Set("self_hosted", true)
-		// The signing key itself lives in the superuser-only provider_keys
-		// collection; the API-visible field only carries the key id (the
-		// plugin uses its truthiness to show the server config section).
-		provider.Set("public_key", keyID)
+		// Genuinely public (verification-only); its truthiness also makes
+		// the plugin show the server config section.
+		provider.Set("public_key", base64.StdEncoding.EncodeToString(pub))
 		provider.Set("key_id", keyID)
-		provider.Set("key_type", "hmac")
+		provider.Set("key_type", cwt.KeyTypeEd25519)
 
 		parsed, err := url.Parse(body.URL)
 		if err == nil && parsed.Host != "" {
@@ -68,8 +73,9 @@ func handleSelfHost(e *core.RequestEvent) error {
 		}
 		keyRec := core.NewRecord(keysCol)
 		keyRec.Set("provider", provider.Id)
-		keyRec.Set("key", base64.StdEncoding.EncodeToString(hmacKey))
+		keyRec.Set("key", base64.StdEncoding.EncodeToString(priv.Seed()))
 		keyRec.Set("key_id", keyID)
+		keyRec.Set("key_type", cwt.KeyTypeEd25519)
 		if err := e.App.Save(keyRec); err != nil {
 			return e.InternalServerError("Failed to store provider key", nil)
 		}

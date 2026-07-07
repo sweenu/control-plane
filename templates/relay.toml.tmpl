@@ -5,11 +5,18 @@ valid_issuers = ["{{.Issuer}}"]
 host = "0.0.0.0"
 port = 8080
 
-# HMAC signing key shared with the control plane. Must be private_key:
-# relay-server treats public_key entries as Ed25519/ECDSA verification keys.
 [[auth]]
 key_id = "{{.KeyID}}"
+{{- if .PublicKey}}
+# Ed25519 verification key issued by the control plane. The private half
+# never leaves the control plane, so this server can verify tokens but not
+# mint them.
+public_key = "{{.PublicKey}}"
+{{- else}}
+# Legacy HMAC signing key shared with the control plane. Must be private_key:
+# relay-server treats public_key entries as Ed25519/ECDSA verification keys.
 private_key = "{{.PrivateKey}}"
+{{- end}}
 
 [store]
 type = "filesystem"

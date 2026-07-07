@@ -6,6 +6,8 @@ import (
 	"github.com/pocketbase/dbx"
 	"github.com/pocketbase/pocketbase"
 	"github.com/pocketbase/pocketbase/core"
+
+	"relay-control-plane/cwt"
 )
 
 func RegisterAuthHooks(app *pocketbase.PocketBase) {
@@ -89,13 +91,18 @@ func assignDefaultProvider(app core.App, record *core.Record) error {
 		provider.Set("name", providerURL)
 		provider.Set("self_hosted", false)
 		// Tokens for the default provider are signed with the global
-		// RELAY_HMAC_KEY (resolveSigningKey fallback). Never store the key in
-		// this record: providers are readable by authenticated users, and an
-		// empty public_key also hides the plugin's server-config section,
-		// which doesn't apply to operator-managed providers.
+		// environment key (resolveSigningKey fallback). Never store key
+		// material in this record: providers are readable by authenticated
+		// users, and an empty public_key also hides the plugin's
+		// server-config section, which doesn't apply to operator-managed
+		// providers.
 		provider.Set("public_key", "")
-		provider.Set("key_id", getHMACKeyID())
-		provider.Set("key_type", "hmac")
+		provider.Set("key_id", getSigningKeyID())
+		if os.Getenv("RELAY_ED25519_SEED") != "" {
+			provider.Set("key_type", cwt.KeyTypeEd25519)
+		} else {
+			provider.Set("key_type", cwt.KeyTypeHMAC)
+		}
 
 		if err := app.Save(provider); err != nil {
 			return err

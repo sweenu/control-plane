@@ -68,14 +68,14 @@ func handleToken(e *core.RequestEvent) error {
 		return err
 	}
 
-	key, keyID, err := resolveSigningKey(e.App, ra.Provider)
+	key, err := resolveSigningKey(e.App, ra.Provider)
 	if err != nil {
 		return e.InternalServerError("Signing key not configured", nil)
 	}
 	issuer := getIssuer()
 
 	const expirySeconds = 3600
-	token, err := cwt.GenerateDocToken(key, keyID, issuer, body.DocID, e.Auth.Id, ra.ProviderURL, ra.Authorization, expirySeconds)
+	token, err := cwt.GenerateDocToken(key, issuer, body.DocID, e.Auth.Id, ra.ProviderURL, ra.Authorization, expirySeconds)
 	if err != nil {
 		return e.InternalServerError("Failed to generate token", nil)
 	}
