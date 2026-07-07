@@ -31,11 +31,14 @@ func handleFileToken(e *core.RequestEvent) error {
 		return err
 	}
 
-	key, err := getHMACKey()
-	if err != nil {
-		return e.InternalServerError("HMAC key not configured", nil)
+	if err := checkFolderAccess(e, ra.Relay, body.Folder, e.Auth.Id); err != nil {
+		return err
 	}
-	keyID := getHMACKeyID()
+
+	key, keyID, err := resolveSigningKey(e.App, ra.Provider)
+	if err != nil {
+		return e.InternalServerError("Signing key not configured", nil)
+	}
 	issuer := getIssuer()
 
 	const expirySeconds = 3600

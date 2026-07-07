@@ -88,7 +88,12 @@ func assignDefaultProvider(app core.App, record *core.Record) error {
 		provider.Set("url", providerURL)
 		provider.Set("name", providerURL)
 		provider.Set("self_hosted", false)
-		provider.Set("public_key", os.Getenv("RELAY_HMAC_KEY"))
+		// Tokens for the default provider are signed with the global
+		// RELAY_HMAC_KEY (resolveSigningKey fallback). Never store the key in
+		// this record: providers are readable by authenticated users, and an
+		// empty public_key also hides the plugin's server-config section,
+		// which doesn't apply to operator-managed providers.
+		provider.Set("public_key", "")
 		provider.Set("key_id", getHMACKeyID())
 		provider.Set("key_type", "hmac")
 

@@ -39,11 +39,16 @@ func handleSelfHost(e *core.RequestEvent) error {
 			return e.InternalServerError("Collection not found", nil)
 		}
 
+		keyID := fmt.Sprintf("self_host_%d", time.Now().Unix())
+
 		provider = core.NewRecord(provCol)
 		provider.Set("url", body.URL)
 		provider.Set("self_hosted", true)
-		provider.Set("public_key", base64.StdEncoding.EncodeToString(hmacKey))
-		provider.Set("key_id", fmt.Sprintf("self_host_%d", time.Now().Unix()))
+		// The signing key itself lives in the superuser-only provider_keys
+		// collection; the API-visible field only carries the key id (the
+		// plugin uses its truthiness to show the server config section).
+		provider.Set("public_key", keyID)
+		provider.Set("key_id", keyID)
 		provider.Set("key_type", "hmac")
 
 		parsed, err := url.Parse(body.URL)
@@ -55,6 +60,18 @@ func handleSelfHost(e *core.RequestEvent) error {
 
 		if err := e.App.Save(provider); err != nil {
 			return e.InternalServerError("Failed to create provider", nil)
+		}
+
+		keysCol, err := e.App.FindCollectionByNameOrId("provider_keys")
+		if err != nil {
+			return e.InternalServerError("Collection not found", nil)
+		}
+		keyRec := core.NewRecord(keysCol)
+		keyRec.Set("provider", provider.Id)
+		keyRec.Set("key", base64.StdEncoding.EncodeToString(hmacKey))
+		keyRec.Set("key_id", keyID)
+		if err := e.App.Save(keyRec); err != nil {
+			return e.InternalServerError("Failed to store provider key", nil)
 		}
 	} else if body.Provider != "" {
 		var err error

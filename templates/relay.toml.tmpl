@@ -5,9 +5,11 @@ valid_issuers = ["{{.Issuer}}"]
 host = "0.0.0.0"
 port = 8080
 
+# HMAC signing key shared with the control plane. Must be private_key:
+# relay-server treats public_key entries as Ed25519/ECDSA verification keys.
 [[auth]]
 key_id = "{{.KeyID}}"
-public_key = "{{.PublicKey}}"
+private_key = "{{.PrivateKey}}"
 
 [store]
 type = "filesystem"

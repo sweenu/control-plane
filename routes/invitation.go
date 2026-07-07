@@ -40,6 +40,26 @@ func handleAcceptInvitation(e *core.RequestEvent) error {
 		return e.Error(409, "Already a member of this relay", nil)
 	}
 
+	// Enforce the relay's member limit (0 = unlimited)
+	relayRec, err := e.App.FindRecordById("relays", relayID)
+	if err != nil {
+		return e.InternalServerError("Failed to load relay", nil)
+	}
+	if userLimit := relayRec.GetInt("user_limit"); userLimit > 0 {
+		members, err := e.App.FindRecordsByFilter(
+			"relay_roles",
+			"relay = {:relay}",
+			"", 0, 0,
+			dbx.Params{"relay": relayID},
+		)
+		if err != nil {
+			return e.InternalServerError("Failed to count members", nil)
+		}
+		if len(members) >= userLimit {
+			return e.Error(403, "This relay has reached its member limit", nil)
+		}
+	}
+
 	// Create relay_role
 	relayRolesCol, err := e.App.FindCollectionByNameOrId("relay_roles")
 	if err != nil {

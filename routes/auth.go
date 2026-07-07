@@ -68,6 +68,67 @@ func resolveRelayAuth(e *core.RequestEvent, relayID string) (*relayAuth, error) 
 	}, nil
 }
 
+// resolveSigningKey returns the HMAC key and key id used to sign tokens for
+// the given provider. Self-hosted providers have their own key stored in the
+// superuser-only provider_keys collection; everything else falls back to the
+// global RELAY_HMAC_KEY.
+func resolveSigningKey(app core.App, provider *core.Record) ([]byte, string, error) {
+	if provider != nil {
+		rec, err := app.FindFirstRecordByFilter(
+			"provider_keys",
+			"provider = {:provider}",
+			dbx.Params{"provider": provider.Id},
+		)
+		if err == nil && rec.GetString("key") != "" {
+			key, err := base64.StdEncoding.DecodeString(rec.GetString("key"))
+			if err != nil {
+				return nil, "", fmt.Errorf("invalid provider key: %w", err)
+			}
+			return key, rec.GetString("key_id"), nil
+		}
+	}
+
+	key, err := getHMACKey()
+	if err != nil {
+		return nil, "", err
+	}
+	return key, getHMACKeyID(), nil
+}
+
+// checkFolderAccess enforces private shared folders on token issuance: for a
+// private folder, the user needs a shared_folder_role. folderGuid may be a
+// shared_folders guid or record id; unknown folders are allowed through since
+// relay membership was already verified (folder records can lag behind doc
+// creation).
+func checkFolderAccess(e *core.RequestEvent, relay *core.Record, folderGuid string, userID string) error {
+	if folderGuid == "" {
+		return nil
+	}
+
+	folder, err := e.App.FindFirstRecordByFilter(
+		"shared_folders",
+		"(guid = {:guid} || id = {:guid}) && relay = {:relay}",
+		dbx.Params{"guid": folderGuid, "relay": relay.Id},
+	)
+	if err != nil {
+		return nil
+	}
+
+	if !folder.GetBool("private") {
+		return nil
+	}
+
+	_, err = e.App.FindFirstRecordByFilter(
+		"shared_folder_roles",
+		"user = {:user} && shared_folder = {:folder}",
+		dbx.Params{"user": userID, "folder": folder.Id},
+	)
+	if err != nil {
+		return e.ForbiddenError("No access to this folder", nil)
+	}
+	return nil
+}
+
 func getHMACKey() ([]byte, error) {
 	keyB64 := os.Getenv("RELAY_HMAC_KEY")
 	if keyB64 == "" {

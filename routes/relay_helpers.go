@@ -4,7 +4,7 @@ import (
 	"github.com/pocketbase/pocketbase/core"
 )
 
-const defaultQuota = 10737418240    // 10 GB
+const defaultQuota = 10737418240     // 10 GB
 const defaultMaxFileSize = 524288000 // 500 MB
 
 // AutoCreateRelayDeps creates the standard associated records after a relay is created:
